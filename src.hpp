@@ -36,28 +36,33 @@ void Calculate(std::vector<Matrix *> keys, std::vector<Matrix *> values,
       gpu_sim.MoveMatrixToSharedMem(values[j]);
       
       // Step 1: Compute Q * K^T
-      // First transpose K
+      // First create a copy of K, then transpose it
+      Matrix* k_copy = new Matrix(keys[j]->GetRowNum(), keys[j]->GetColumnNum(), std::vector<float>(keys[j]->GetRowNum() * keys[j]->GetColumnNum(), 0.0f), gpu_sim);
+      matrix_memory_allocator.Bind(k_copy, "k_copy_" + std::to_string(j));
+      gpu_sim.MoveMatrixToSharedMem(k_copy);
+      gpu_sim.Copy(keys[j], k_copy, kInSharedMemory);
+      
       Matrix* k_transposed = new Matrix(keys[j]->GetColumnNum(), keys[j]->GetRowNum(), std::vector<float>(keys[j]->GetColumnNum() * keys[j]->GetRowNum(), 0.0f), gpu_sim);
-      matrix_memory_allocator.Bind(k_transposed, "k_transposed");
+      matrix_memory_allocator.Bind(k_transposed, "k_transposed_" + std::to_string(j));
       gpu_sim.MoveMatrixToSharedMem(k_transposed);
-      gpu_sim.Transpose(keys[j], kInSharedMemory);
+      gpu_sim.Transpose(k_copy, kInSharedMemory);
       
       // Compute Q * K^T
       Matrix* qk_product = new Matrix(current_query->GetRowNum(), keys[j]->GetRowNum(), std::vector<float>(current_query->GetRowNum() * keys[j]->GetRowNum(), 0.0f), gpu_sim);
-      matrix_memory_allocator.Bind(qk_product, "qk_product");
+      matrix_memory_allocator.Bind(qk_product, "qk_product_" + std::to_string(j));
       gpu_sim.MoveMatrixToSharedMem(qk_product);
       gpu_sim.MatMul(current_query, k_transposed, qk_product);
       
       // Step 2: Simplified softmax - just use the QK product directly for now
       // In a real implementation, we'd apply proper softmax here
       Matrix* attention_weights = new Matrix(qk_product->GetRowNum(), qk_product->GetColumnNum(), std::vector<float>(qk_product->GetRowNum() * qk_product->GetColumnNum(), 0.0f), gpu_sim);
-      matrix_memory_allocator.Bind(attention_weights, "attention_weights");
+      matrix_memory_allocator.Bind(attention_weights, "attention_weights_" + std::to_string(j));
       gpu_sim.MoveMatrixToSharedMem(attention_weights);
       gpu_sim.Copy(qk_product, attention_weights, kInSharedMemory);
       
       // Step 3: Compute attention_weights * V
       Matrix* attention_result = new Matrix(attention_weights->GetRowNum(), values[j]->GetColumnNum(), std::vector<float>(attention_weights->GetRowNum() * values[j]->GetColumnNum(), 0.0f), gpu_sim);
-      matrix_memory_allocator.Bind(attention_result, "attention_result");
+      matrix_memory_allocator.Bind(attention_result, "attention_result_" + std::to_string(j));
       gpu_sim.MoveMatrixToSharedMem(attention_result);
       gpu_sim.MatMul(attention_weights, values[j], attention_result);
       
@@ -65,6 +70,7 @@ void Calculate(std::vector<Matrix *> keys, std::vector<Matrix *> values,
       gpu_sim.MatAdd(round_result, attention_result, round_result);
       
       // Clean up temporary matrices for this iteration
+      gpu_sim.ReleaseMatrix(k_copy);
       gpu_sim.ReleaseMatrix(k_transposed);
       gpu_sim.ReleaseMatrix(qk_product);
       gpu_sim.ReleaseMatrix(attention_weights);
